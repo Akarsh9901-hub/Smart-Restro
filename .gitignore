@@ -41,6 +41,7 @@ service-role*.json
 /uploads/
 /private-uploads/
 /tmp/
+/supabase/.temp/
 
 # vercel
 .vercel
