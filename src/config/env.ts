@@ -9,7 +9,7 @@ const publicEnvSchema = z.object({
 
 const geminiEnvSchema = z.object({
   GEMINI_API_KEY: z.string().min(1, "GEMINI_API_KEY is required"),
-  GEMINI_MODEL: z.string().optional(),
+  GEMINI_MODEL: z.string().min(1, "GEMINI_MODEL is required"),
 });
 
 const serverEnvSchema = publicEnvSchema.extend({
@@ -25,13 +25,13 @@ export type GeminiEnv = z.infer<typeof geminiEnvSchema>;
 export type ServerEnv = z.infer<typeof serverEnvSchema>;
 
 /**
- * Checks whether Gemini API environment variables are configured.
+ * Checks whether both GEMINI_API_KEY and GEMINI_MODEL are configured.
  */
 export function isGeminiConfigured(): boolean {
   if (typeof window !== "undefined") return false;
   return geminiEnvSchema.safeParse({
     GEMINI_API_KEY: process.env.GEMINI_API_KEY,
-    GEMINI_MODEL: process.env.GEMINI_MODEL || undefined,
+    GEMINI_MODEL: process.env.GEMINI_MODEL,
   }).success;
 }
 
@@ -45,7 +45,7 @@ export function getGeminiEnv(): GeminiEnv {
 
   return geminiEnvSchema.parse({
     GEMINI_API_KEY: process.env.GEMINI_API_KEY,
-    GEMINI_MODEL: process.env.GEMINI_MODEL || undefined,
+    GEMINI_MODEL: process.env.GEMINI_MODEL,
   });
 }
 
