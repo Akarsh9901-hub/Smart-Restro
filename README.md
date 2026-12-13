@@ -1,36 +1,51 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Smart Restro
 
-## Getting Started
+Smart Restro is a multi-tenant Restaurant Management SaaS platform featuring AI-powered menu importing (PDF and image vision extraction) and QR-based dining automation.
 
-First, run the development server:
+## Technology Stack
+
+- **Frontend:** Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS v4, shadcn/ui, Lucide React
+- **Backend:** Next.js Route Handlers, Server-side TypeScript, Zod validation
+- **Database & Auth:** PostgreSQL via Supabase (Auth, Storage, Realtime, Row Level Security)
+- **AI & Document Processing:** Google Gemini API (`@google/genai`), `pdfjs-dist`, `sharp`
+- **Forms, Tables & Utilities:** React Hook Form, TanStack Table, React Dropzone, Recharts, QRCode, Sonner, date-fns, uuid
+
+## Environment Setup
+
+1. Copy `.env.example` to `.env.local`:
+   ```bash
+   cp .env.example .env.local
+   ```
+2. Fill in your Supabase and Gemini credentials in `.env.local`:
+   - `NEXT_PUBLIC_SUPABASE_URL`
+   - `NEXT_PUBLIC_SUPABASE_ANON_KEY`
+   - `SUPABASE_SERVICE_ROLE_KEY` (server-only)
+   - `GEMINI_API_KEY` (server-only)
+   - `GEMINI_MODEL` (configurable Gemini model identifier)
+
+## Development Commands
 
 ```bash
+# Install dependencies
+npm install
+
+# Start development server
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+
+# Run ESLint
+npm run lint
+
+# Run TypeScript type check
+npx tsc --noEmit
+
+# Build for production
+npm run build
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Documentation
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
-
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- [Architecture Overview](docs/ARCHITECTURE.md)
+- [Database & RLS Design](docs/DATABASE.md)
+- [API Reference](docs/API.md)
+- [AI Menu Importer](docs/AI-MENU-IMPORTER.md)
+- [Installation Guide](docs/INSTALLATION.md)
