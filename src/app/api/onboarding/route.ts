@@ -177,10 +177,17 @@ export async function POST(request: NextRequest) {
     already_completed?: boolean;
   };
 
+  if (!resultObj.tenant_id) {
+    return NextResponse.json(
+      { error: "Onboarding RPC did not return a tenant ID." },
+      { status: 500 }
+    );
+  }
+
   return NextResponse.json({
     tenantId: resultObj.tenant_id,
     branchId: resultObj.branch_id,
-    completed: Boolean(resultObj.completed),
+    completed: Boolean(resultObj.completed || resultObj.already_completed),
     alreadyCompleted: Boolean(resultObj.already_completed),
   });
 }

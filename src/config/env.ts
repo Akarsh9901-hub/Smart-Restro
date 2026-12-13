@@ -7,6 +7,11 @@ const publicEnvSchema = z.object({
     .min(1, "NEXT_PUBLIC_SUPABASE_ANON_KEY is required"),
 });
 
+const geminiEnvSchema = z.object({
+  GEMINI_API_KEY: z.string().min(1, "GEMINI_API_KEY is required"),
+  GEMINI_MODEL: z.string().optional(),
+});
+
 const serverEnvSchema = publicEnvSchema.extend({
   SUPABASE_SERVICE_ROLE_KEY: z
     .string()
@@ -16,7 +21,33 @@ const serverEnvSchema = publicEnvSchema.extend({
 });
 
 export type PublicEnv = z.infer<typeof publicEnvSchema>;
+export type GeminiEnv = z.infer<typeof geminiEnvSchema>;
 export type ServerEnv = z.infer<typeof serverEnvSchema>;
+
+/**
+ * Checks whether Gemini API environment variables are configured.
+ */
+export function isGeminiConfigured(): boolean {
+  if (typeof window !== "undefined") return false;
+  return geminiEnvSchema.safeParse({
+    GEMINI_API_KEY: process.env.GEMINI_API_KEY,
+    GEMINI_MODEL: process.env.GEMINI_MODEL || undefined,
+  }).success;
+}
+
+/**
+ * Validates Gemini-only server environment variables.
+ */
+export function getGeminiEnv(): GeminiEnv {
+  if (typeof window !== "undefined") {
+    throw new Error("getGeminiEnv() must not be called in a browser environment");
+  }
+
+  return geminiEnvSchema.parse({
+    GEMINI_API_KEY: process.env.GEMINI_API_KEY,
+    GEMINI_MODEL: process.env.GEMINI_MODEL || undefined,
+  });
+}
 
 /**
  * Checks whether public Supabase environment variables are present and valid.

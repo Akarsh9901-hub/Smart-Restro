@@ -48,7 +48,7 @@ export const restaurantInfoSchema = z.object({
     .string()
     .min(2, "Restaurant name must be at least 2 characters"),
   restaurantType: z.enum(RESTAURANT_TYPES),
-  logoUrl: z.string().url().optional().or(z.literal("")),
+  logoUrl: z.string().url().nullable().optional().or(z.literal("")),
   address: z.string().min(4, "Street address is required"),
   city: z.string().min(2, "City is required"),
   state: z.string().min(2, "State is required"),

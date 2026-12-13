@@ -1,3 +1,4 @@
+import { LOW_CONFIDENCE_THRESHOLD } from "@/constants";
 import { getGeminiClient, resolveGeminiModel } from "@/lib/ai/gemini";
 import {
   buildTextMenuExtractionPrompt,
@@ -8,15 +9,24 @@ import { preprocessMenuImage } from "@/lib/image/processor";
 import { extractTextFromPdf } from "@/lib/pdf/parser";
 import { extractedMenuResultSchema } from "@/lib/validation/menu-schema";
 import type {
-  DuplicateMatch,
+  ExtractedMenuCategory,
   ExtractedMenuItem,
   ExtractedMenuResult,
+  ExtractionSummary,
   MenuExtractionError,
 } from "@/types/menu";
 
 export interface ExistingMenuItemReference {
   id: string;
   name: string;
+}
+
+export interface DuplicateMatch {
+  categoryName: string;
+  itemName: string;
+  existingItemId: string;
+  existingItemName: string;
+  similarityScore: number;
 }
 
 export interface ExtractionOptions {
@@ -32,17 +42,48 @@ function createExtractionError(
 }
 
 function parseAndValidateJson(rawResponseText: string): ExtractedMenuResult {
-  const trimmed = rawResponseText.trim();
-  const parsed = JSON.parse(trimmed) as unknown;
+  const cleaned = rawResponseText
+    .trim()
+    .replace(/^```json\s*/i, "")
+    .replace(/^```\s*/i, "")
+    .replace(/\s*```$/i, "");
+  const parsed = JSON.parse(cleaned) as unknown;
   return extractedMenuResultSchema.parse(parsed);
 }
 
+function mergeCategories(
+  target: ExtractedMenuCategory[],
+  incoming: ExtractedMenuCategory[]
+): ExtractedMenuCategory[] {
+  const map = new Map<string, ExtractedMenuCategory>();
+
+  for (const cat of target) {
+    const key = cat.name.trim().toLowerCase();
+    map.set(key, { ...cat, items: [...cat.items] });
+  }
+
+  for (const cat of incoming) {
+    const key = cat.name.trim().toLowerCase();
+    const existing = map.get(key);
+    if (existing) {
+      existing.items.push(...cat.items);
+      if (!existing.description && cat.description) {
+        existing.description = cat.description;
+      }
+    } else {
+      map.set(key, { ...cat, items: [...cat.items] });
+    }
+  }
+
+  return Array.from(map.values());
+}
+
 /**
- * Extracts structured menu items from plain text (e.g., extracted from a digital PDF).
+ * Extracts structured menu data from plain text (e.g. a digital PDF page).
  */
 export async function extractMenuFromText(
   rawText: string,
-  pageNumber?: number,
+  pageNumber = 1,
   options: ExtractionOptions = {}
 ): Promise<ExtractedMenuResult> {
   try {
@@ -63,11 +104,21 @@ export async function extractMenuFromText(
     if (!text) {
       throw createExtractionError(
         "AI_PROVIDER_ERROR",
-        "Gemini returned an empty response for text menu extraction"
+        `Gemini returned an empty response for page ${pageNumber}`
       );
     }
 
-    return parseAndValidateJson(text);
+    const validated = parseAndValidateJson(text);
+    return {
+      ...validated,
+      categories: validated.categories.map((cat) => ({
+        ...cat,
+        items: cat.items.map((item) => ({
+          ...item,
+          source_page: item.source_page || pageNumber,
+        })),
+      })),
+    };
   } catch (error) {
     if (
       typeof error === "object" &&
@@ -80,14 +131,16 @@ export async function extractMenuFromText(
 
     throw createExtractionError(
       "VALIDATION_ERROR",
-      "Failed to extract and validate menu structure from text",
+      error instanceof Error
+        ? error.message
+        : "Failed to extract and validate menu structure from text",
       error
     );
   }
 }
 
 /**
- * Extracts structured menu items from one or more menu images (JPG, PNG, WebP)
+ * Extracts structured menu data from one or more menu images (JPG, PNG, WebP)
  * using Sharp preprocessing and Gemini Vision.
  */
 export async function extractMenuFromImages(
@@ -104,14 +157,12 @@ export async function extractMenuFromImages(
   const ai = getGeminiClient();
   const model = resolveGeminiModel(options.model);
 
-  const aggregated: ExtractedMenuResult = {
-    detectedLanguages: [],
-    categories: [],
-    items: [],
-    warnings: [],
-  };
+  let categories: ExtractedMenuCategory[] = [];
+  const detectedLanguages = new Set<string>();
+  const warnings: string[] = [];
 
   for (let index = 0; index < imageBuffers.length; index += 1) {
+    const pageIndex = index + 1;
     const processed = await preprocessMenuImage(imageBuffers[index]);
     const base64Image = processed.buffer.toString("base64");
 
@@ -121,7 +172,7 @@ export async function extractMenuFromImages(
         {
           role: "user",
           parts: [
-            { text: buildVisionMenuExtractionPrompt(index + 1) },
+            { text: buildVisionMenuExtractionPrompt(pageIndex) },
             {
               inlineData: {
                 mimeType: processed.mimeType,
@@ -140,35 +191,35 @@ export async function extractMenuFromImages(
 
     const text = response.text;
     if (!text) {
-      aggregated.warnings.push(
-        `Image #${index + 1} returned an empty response from Gemini`
-      );
+      warnings.push(`Image #${pageIndex} returned an empty response from Gemini.`);
       continue;
     }
 
     const pageResult = parseAndValidateJson(text);
-    aggregated.detectedLanguages.push(...pageResult.detectedLanguages);
-    aggregated.categories.push(...pageResult.categories);
-    aggregated.items.push(
-      ...pageResult.items.map((item) => ({
+    const normalizedCategories = pageResult.categories.map((cat) => ({
+      ...cat,
+      items: cat.items.map((item) => ({
         ...item,
-        sourcePage: item.sourcePage ?? index + 1,
-      }))
-    );
-    aggregated.warnings.push(...pageResult.warnings);
+        source_page: pageIndex,
+      })),
+    }));
+
+    categories = mergeCategories(categories, normalizedCategories);
+    pageResult.detected_languages.forEach((lang) => detectedLanguages.add(lang));
+    warnings.push(...pageResult.warnings);
   }
 
-  aggregated.detectedLanguages = Array.from(
-    new Set(aggregated.detectedLanguages)
-  );
-  aggregated.categories = Array.from(new Set(aggregated.categories));
-
-  return aggregated;
+  return {
+    categories,
+    detected_languages: Array.from(detectedLanguages),
+    warnings,
+  };
 }
 
 /**
- * Extracts structured menu items from a multi-page PDF buffer.
- * Uses PDF text extraction for digital PDFs and flags scanned pages for vision fallback.
+ * Extracts structured menu data from a multi-page PDF buffer.
+ * Uses PDF text extraction per page for digital PDFs and Gemini PDF document vision
+ * fallback when a PDF is scanned / image-based.
  */
 export async function extractMenuFromPdf(
   pdfBuffer: Buffer,
@@ -177,27 +228,55 @@ export async function extractMenuFromPdf(
   const parsedPdf = await extractTextFromPdf(pdfBuffer);
 
   if (parsedPdf.isLikelyScanned) {
-    return {
-      detectedLanguages: [],
-      categories: [],
-      items: [],
-      warnings: [
-        "PDF appears to be scanned or image-based. Render pages to images and process via extractMenuFromImages().",
+    const ai = getGeminiClient();
+    const model = resolveGeminiModel(options.model);
+    const base64Pdf = pdfBuffer.toString("base64");
+
+    const response = await ai.models.generateContent({
+      model,
+      contents: [
+        {
+          role: "user",
+          parts: [
+            {
+              text: `This is a ${parsedPdf.totalPages}-page scanned menu PDF. Extract all categories, items, prices, variants, add_ons, and preserve source_page (1 to ${parsedPdf.totalPages}) for every item.`,
+            },
+            {
+              inlineData: {
+                mimeType: "application/pdf",
+                data: base64Pdf,
+              },
+            },
+          ],
+        },
       ],
-    };
+      config: {
+        systemInstruction: MENU_EXTRACTION_SYSTEM_PROMPT,
+        responseMimeType: "application/json",
+        temperature: 0.1,
+      },
+    });
+
+    const text = response.text;
+    if (!text) {
+      return {
+        categories: [],
+        detected_languages: [],
+        warnings: ["Scanned PDF returned an empty response from Gemini."],
+      };
+    }
+
+    return parseAndValidateJson(text);
   }
 
-  const aggregated: ExtractedMenuResult = {
-    detectedLanguages: [],
-    categories: [],
-    items: [],
-    warnings: [],
-  };
+  let categories: ExtractedMenuCategory[] = [];
+  const detectedLanguages = new Set<string>();
+  const warnings: string[] = [];
 
   for (const page of parsedPdf.pages) {
     if (!page.hasExtractableText) {
-      aggregated.warnings.push(
-        `Page ${page.pageNumber} had insufficient extractable text and may require vision extraction.`
+      warnings.push(
+        `Page ${page.pageNumber} had minimal selectable text and was skipped.`
       );
       continue;
     }
@@ -207,68 +286,88 @@ export async function extractMenuFromPdf(
       page.pageNumber,
       options
     );
-    aggregated.detectedLanguages.push(...pageResult.detectedLanguages);
-    aggregated.categories.push(...pageResult.categories);
-    aggregated.items.push(
-      ...pageResult.items.map((item) => ({
-        ...item,
-        sourcePage: page.pageNumber,
-      }))
-    );
-    aggregated.warnings.push(...pageResult.warnings);
+    categories = mergeCategories(categories, pageResult.categories);
+    pageResult.detected_languages.forEach((lang) => detectedLanguages.add(lang));
+    warnings.push(...pageResult.warnings);
   }
 
-  aggregated.detectedLanguages = Array.from(
-    new Set(aggregated.detectedLanguages)
-  );
-  aggregated.categories = Array.from(new Set(aggregated.categories));
+  return {
+    categories,
+    detected_languages: Array.from(detectedLanguages),
+    warnings,
+  };
+}
 
-  return aggregated;
+function normalizeName(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 /**
- * Computes average confidence score across extracted items (0 to 1).
+ * Computes item-level validation warnings for missing prices or low confidence.
  */
-export function computeAverageConfidence(items: ExtractedMenuItem[]): number {
-  if (items.length === 0) return 0;
-  const total = items.reduce((sum, item) => sum + item.confidenceScore, 0);
-  return Number((total / items.length).toFixed(3));
+export function buildItemValidationWarnings(item: ExtractedMenuItem): string[] {
+  const warnings: string[] = [];
+  if (item.price === null && item.variants.length === 0) {
+    warnings.push("Missing price");
+  }
+  if (item.confidence < LOW_CONFIDENCE_THRESHOLD) {
+    warnings.push(`Low confidence (${Math.round(item.confidence * 100)}%)`);
+  }
+  return warnings;
 }
 
 /**
  * Detects potential duplicate items against an existing restaurant catalog
- * using normalized string comparison.
+ * and within the extracted batch itself.
  */
-export function detectDuplicateMenuItems(
-  extractedItems: ExtractedMenuItem[],
+export function findExistingCatalogMatch(
+  itemName: string,
   existingItems: ExistingMenuItemReference[]
-): DuplicateMatch[] {
-  const normalizedExisting = existingItems.map((item) => ({
-    ...item,
-    normalized: item.name.trim().toLowerCase().replace(/\s+/g, " "),
-  }));
+): ExistingMenuItemReference | null {
+  const norm = normalizeName(itemName);
+  if (!norm) return null;
 
-  const matches: DuplicateMatch[] = [];
-
-  extractedItems.forEach((extracted, index) => {
-    const normExtracted = extracted.name
-      .trim()
-      .toLowerCase()
-      .replace(/\s+/g, " ");
-
-    for (const existing of normalizedExisting) {
-      if (normExtracted === existing.normalized) {
-        matches.push({
-          extractedItemIndex: index,
-          extractedItemName: extracted.name,
-          existingItemId: existing.id,
-          existingItemName: existing.name,
-          similarityScore: 1,
-        });
-        break;
-      }
+  for (const existing of existingItems) {
+    if (normalizeName(existing.name) === norm) {
+      return existing;
     }
-  });
+  }
+  return null;
+}
 
-  return matches;
+export function computeExtractionSummary(
+  categoriesCount: number,
+  items: Array<{
+    price: number | null;
+    variantsCount: number;
+    confidence: number;
+    isDuplicate: boolean;
+  }>
+): ExtractionSummary {
+  let missingPrices = 0;
+  let duplicateWarnings = 0;
+  let itemsRequiringReview = 0;
+
+  for (const item of items) {
+    const hasMissingPrice = item.price === null && item.variantsCount === 0;
+    const isLowConfidence = item.confidence < LOW_CONFIDENCE_THRESHOLD;
+    if (hasMissingPrice) missingPrices += 1;
+    if (item.isDuplicate) duplicateWarnings += 1;
+    if (hasMissingPrice || isLowConfidence || item.isDuplicate) {
+      itemsRequiringReview += 1;
+    }
+  }
+
+  return {
+    totalCategories: categoriesCount,
+    totalItems: items.length,
+    recognizedItems: items.length - itemsRequiringReview,
+    itemsRequiringReview,
+    duplicateWarnings,
+    missingPrices,
+  };
 }

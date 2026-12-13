@@ -1,3 +1,5 @@
+export const MAX_PDF_PAGES = 20;
+
 export interface ParsedPdfPage {
   pageNumber: number;
   text: string;
@@ -12,8 +14,7 @@ export interface ParsedPdfDocument {
 
 /**
  * Extracts text per page from a PDF buffer using pdfjs-dist on the server.
- * If extracted text per page is minimal, flags `isLikelyScanned` so callers
- * can route pages to Gemini Vision processing.
+ * Enforces MAX_PDF_PAGES limit and flags scanned PDFs for Gemini Vision fallback.
  */
 export async function extractTextFromPdf(
   pdfBuffer: Uint8Array | Buffer
@@ -37,6 +38,13 @@ export async function extractTextFromPdf(
 
   const pdfDocument = await loadingTask.promise;
   const totalPages = pdfDocument.numPages;
+
+  if (totalPages > MAX_PDF_PAGES) {
+    throw new Error(
+      `PDF exceeds the maximum limit of ${MAX_PDF_PAGES} pages (received ${totalPages} pages).`
+    );
+  }
+
   const pages: ParsedPdfPage[] = [];
 
   for (let pageNumber = 1; pageNumber <= totalPages; pageNumber += 1) {

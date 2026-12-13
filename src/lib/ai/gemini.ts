@@ -1,5 +1,5 @@
 import { GoogleGenAI } from "@google/genai";
-import { getServerEnv } from "@/config/env";
+import { getGeminiEnv } from "@/config/env";
 
 let cachedClient: GoogleGenAI | null = null;
 
@@ -12,7 +12,7 @@ export function getGeminiClient(): GoogleGenAI {
   }
 
   if (!cachedClient) {
-    const { GEMINI_API_KEY } = getServerEnv();
+    const { GEMINI_API_KEY } = getGeminiEnv();
     cachedClient = new GoogleGenAI({ apiKey: GEMINI_API_KEY });
   }
 
@@ -24,12 +24,12 @@ export function getGeminiClient(): GoogleGenAI {
  * Avoids hardcoding an assumed model version.
  */
 export function resolveGeminiModel(overrideModel?: string): string {
-  const { GEMINI_MODEL } = getServerEnv();
+  const { GEMINI_MODEL } = getGeminiEnv();
   const model = overrideModel?.trim() || GEMINI_MODEL?.trim();
 
   if (!model) {
     throw new Error(
-      "GEMINI_MODEL is not configured. Set GEMINI_MODEL in your environment or pass an explicit model identifier."
+      "GEMINI_MODEL is not configured. Set GEMINI_MODEL in .env.local (e.g. gemini-2.5-flash) or pass an explicit model identifier."
     );
   }
 

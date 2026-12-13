@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
 import {
   Building2,
   CheckCircle2,
@@ -68,7 +67,6 @@ export function OnboardingWizard({
   initialStep,
   initialData,
 }: OnboardingWizardProps) {
-  const router = useRouter();
   const [step, setStep] = useState<number>(
     Math.min(Math.max(initialStep || 1, 1), 5)
   );
@@ -76,6 +74,7 @@ export function OnboardingWizard({
   const [submitting, setSubmitting] = useState(false);
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
   const [formData, setFormData] = useState<CompleteOnboardingInput>({
     ownerName: initialData.ownerName ?? "",
@@ -248,7 +247,15 @@ export function OnboardingWizard({
   }
 
   async function handleComplete() {
-    if (!validateStep(5)) return;
+    if (submitting) return;
+    setSubmitError(null);
+
+    if (!validateStep(5)) {
+      setSubmitError(
+        "Some required fields from earlier steps are incomplete or invalid. Please go back and review your details."
+      );
+      return;
+    }
 
     setSubmitting(true);
     try {
@@ -263,16 +270,21 @@ export function OnboardingWizard({
         throw new Error(payload.error || "Failed to complete onboarding");
       }
 
+      if (!payload.tenantId) {
+        throw new Error("Server did not return a restaurant tenant ID.");
+      }
+
       toast.success("Restaurant workspace created! Welcome to Smart Restro.");
-      router.push("/restaurant");
-      router.refresh();
+      // Hard navigation clears any cached /restaurant -> /onboarding redirect in Client Router Cache
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+      window.location.assign("/restaurant");
     } catch (error) {
-      toast.error(
+      const message =
         error instanceof Error
           ? error.message
-          : "Failed to complete registration"
-      );
-    } finally {
+          : "Failed to complete registration";
+      setSubmitError(message);
+      toast.error(message);
       setSubmitting(false);
     }
   }
@@ -818,6 +830,11 @@ export function OnboardingWizard({
 
           {step === 5 && (
             <div className="space-y-4 text-sm">
+              {submitError && (
+                <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+                  {submitError}
+                </div>
+              )}
               <div className="rounded-lg border bg-muted/40 p-4 space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="font-semibold text-base">
